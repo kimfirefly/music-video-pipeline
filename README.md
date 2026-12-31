@@ -58,7 +58,11 @@ python mv.py check    --job jobs/example.json   # ffprobe + frame sampling + sha
   "footer": "rendered by mv.py",
   "audio": "assets/demo.wav",
   "bg": "assets/demo.png",
-  "lyrics": [{ "text": "First line" }, { "text": "Second line", "dur": 4 }],
+  "lyrics": [
+    { "text": "First line of the demo" },
+    { "text": "Second line appears here" },
+    { "text": "第三句中文也行" }
+  ],
   "lead_in": 1.0,
   "line_dur": 3.0,
   "line_gap": 1.0,
