@@ -1,0 +1,2 @@
+# 渲染渐变压暗层与像素级自检需要 Pillow；不装则 render 的 overlay 无法生成
+Pillow>=10.0
