@@ -1,0 +1,27 @@
+{
+  "name": "demo",
+  "title": "Demo Title",
+  "subtitle": "music-video-pipeline example",
+  "footer": "rendered by mv.py",
+  "audio": "assets/demo.wav",
+  "bg": "assets/demo.png",
+  "lyrics": [
+    {
+      "text": "First line of the demo"
+    },
+    {
+      "text": "Second line appears here"
+    },
+    {
+      "text": "第三句中文也行"
+    }
+  ],
+  "lead_in": 1.0,
+  "line_dur": 3.0,
+  "line_gap": 1.0,
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "bitrate": "8M",
+  "out": "out/demo.mp4"
+}
