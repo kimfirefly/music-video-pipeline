@@ -6,12 +6,12 @@
 所以这里做成"命令生成器 + 可执行封装"：装了就直接跑，没装就打印**可直接复制**的命令。
 
 用法：
-  python audio.py stems --in "song.mp3" --out "C:/mvwork/work/x/stems"
-  python audio.py cover --in "C:/mvwork/work/x/stems/vocals.wav" --model "rvc_models/xxx.pth"
+  python audio.py stems --in "song.mp3" --out "<工作目录>/work/x/stems"
+  python audio.py cover --in "<工作目录>/work/x/stems/vocals.wav" --model "rvc_models/xxx.pth"
   python audio.py info
 
 ⚠️ 路径与版本规矩：
-  * RVC 的 faiss 不支持中文路径 -> 所有中间产物放纯 ASCII 目录（默认 C:/mvwork）
+  * RVC 的 faiss 不支持中文路径 -> 所有中间产物放纯 ASCII 目录（默认 ~/mvwork）
   * RVC 的 torch 建议 cu128 系：老版本 cu118 在部分显卡上跑声码器会整进程硬崩
 """
 import argparse
@@ -21,7 +21,7 @@ import subprocess
 import sys
 
 PY = sys.executable
-WORK = os.environ.get("MV_WORK", r"C:\mvwork")
+WORK = os.environ.get("MV_WORK", os.path.join(os.path.expanduser("~"), "mvwork"))
 RVC_BUNDLE = os.environ.get("MV_RVC_BUNDLE", "")   # 可选：RVC 整合包目录
 
 

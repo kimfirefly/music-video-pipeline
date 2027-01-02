@@ -34,7 +34,7 @@ python mv.py run --job jobs/example.json
 That produces:
 
 - `out/demo.mp4` — the finished video
-- `C:/mvwork/work/demo/` (or `~/mvwork/work/demo/` on non-Windows) — `timeline.json`, `texts/*.txt`,
+- `~/mvwork/work/demo/` (override with `MV_WORK`) — `timeline.json`, `texts/*.txt`,
   `overlay.png`, extracted frames, `contact_sheet.png`, `check.json`, `state.json`
 
 Run the steps individually:
@@ -92,7 +92,7 @@ plus the head and the tail, then checks:
 
 - no black / unrendered frames (mean luma per frame)
 - every lyric line produced visible pixels in the lower third
-- resolution is 1080p
+- output resolution matches the job `width` x `height`
 - sharpness (Laplacian variance of the sampled frames) — because a static cover at a low bitrate is
   *not* blurry, and bitrate alone would be a misleading signal
 - an audio stream is present
@@ -105,7 +105,7 @@ if the backend is installed it runs, otherwise it prints the exact command to co
 
 ```bash
 python audio.py info
-python audio.py stems --in song.wav --out C:/mvwork/work/x/stems
+python audio.py stems --in song.wav --out ~/mvwork/work/x/stems
 python audio.py cover --in stems/vocals.wav --out conv.wav --model rvc_models/xxx.pth
 ```
 
@@ -120,8 +120,8 @@ Optional route for a nicer look: let After Effects render only the *visual* elem
 black-background vinyl loop), and let ffmpeg do everything data-driven (title, lyrics, waveform, mix).
 
 ```bash
-aerender -project C:/mvwork/ae/tpl.aep -comp "唱片封面" -s 0 -e 119 -output C:/mvwork/ae/elems/vinyl.mp4
-python hybrid.py --job jobs/example.json --vinyl C:/mvwork/ae/elems/vinyl.mp4 --out out/example-hybrid.mp4
+aerender -project <work>/ae/tpl.aep -comp "唱片封面" -s 0 -e 119 -output <work>/ae/elems/vinyl.mp4
+python hybrid.py --job jobs/example.json --vinyl <work>/ae/elems/vinyl.mp4 --out out/example-hybrid.mp4
 ```
 
 The position of the vinyl inside the 1920x1080 frame is hard-coded in `DISC_CROP` — re-measure it when
@@ -132,11 +132,11 @@ drops the stream.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MV_WORK` | `C:\mvwork` (Windows) / `~/mvwork` | scratch directory; keep it ASCII and space-free |
+| `MV_WORK` | `~/mvwork` | scratch directory; keep it ASCII and space-free |
 | `MV_FFMPEG` | `ffmpeg` | ffmpeg executable |
 | `MV_FFPROBE` | `ffprobe` | ffprobe executable |
-| `MV_FONT_TITLE_SRC` | `C:\Windows\Fonts\msyhbd.ttc` | title font (copied into the work dir) |
-| `MV_FONT_BODY_SRC` | `C:\Windows\Fonts\msyh.ttc` | body font |
+| `MV_FONT_TITLE_SRC` | `SystemRoot/Fonts/msyhbd.ttc` (or `~/fonts/msyhbd.ttc` without `SystemRoot`) | title font (copied into the work dir) |
+| `MV_FONT_BODY_SRC` | `SystemRoot/Fonts/msyh.ttc` (or `~/fonts/msyh.ttc` without `SystemRoot`) | body font |
 | `MV_RVC_BUNDLE` | *(unset)* | optional RVC GUI bundle directory |
 
 ## Known limitations
@@ -149,6 +149,60 @@ drops the stream.
    `audio.py cover` yourself.
 4. **Windows-oriented**: the default fonts are Microsoft YaHei, and the `drawtext` filter needs a build
    with `libfreetype`. Point the font variables at any TTF/TTC on other platforms.
+
+## Testing
+
+Offline unit tests (no ffmpeg needed, writes only to temporary directories):
+
+```bash
+python -B -m unittest discover -s tests -v
+```
+
+Real ffmpeg/ffprobe end-to-end integration tests (in `integration_tests/`, not picked up by the default
+`tests/` discovery; skipped automatically if ffmpeg with `drawtext` or ffprobe is missing):
+
+```bash
+export MV_FFMPEG=/path/to/ffmpeg
+export MV_FFPROBE=/path/to/ffprobe
+export MV_WORK=/tmp/mvwork          # ASCII path without spaces
+export MV_FONT_TITLE_SRC=/path/to/font.ttf   # optional; CJK-capable font recommended for Chinese lyrics
+export MV_FONT_BODY_SRC=/path/to/font.ttf
+python -B -m unittest discover -s integration_tests -v
+```
+
+What the integration tests assert: full `timeline` -> `render` -> `check` on a 640x360 24 fps short job
+(English + Chinese lyrics), mp4 existence, ffprobe duration within 0.6 s of the timeline duration,
+frame size and non-black pixel stats at three timestamps (pure background after the 0.8 s fade-in vs.
+two lyric midpoints), pixel difference between frames proving subtitles render over time, and
+unchanged SHA-256 of `assets/demo.wav` / `assets/demo.png`. Scenario 2 renders the bundled
+`jobs/example.json` at 1920x1080 via `run` (timeout 180 s) and never skips on timeout.
+
+### Testing scope and verification status
+
+- **Offline unit tests — verified locally**: 24 unit tests (`python -B -m unittest discover -s tests -v`,
+  result: `Ran 24 tests`, `OK`, 0 skipped) covering timeline layout (including cumulative placement
+  with custom per-line `dur`), job validation (missing/nonexistent `audio`/`bg`, empty `lyrics`,
+  negative `lead_in`/`line_gap`, zero `line_dur`/`fps`), `silencedetect` parsing, `ffprobe` error and
+  bad-JSON handling, `drawtext` filter escaping/quoting and command construction (including the
+  short-line fade-envelope clamp so lines shorter than 2x fade still reach full opacity), `check` frame
+  heuristics on synthetic Pillow frames, and CLI/env isolation (subprocess pipes decoded explicitly
+  as UTF-8 so non-UTF-8/GBK locale mismatches do not break `stderr` reading).
+- **Real FFmpeg integration tests — executed and passing locally**: 2 tests
+  (`Ran 2 tests`, `OK`, 0 skipped) on Windows with an FFmpeg N-92722 build (`libx264` + `drawtext`/
+  `libfreetype` present) and ffprobe, all outputs written only to temporary directories:
+  - 640x360 24 fps short job (2 short lyric lines, English + Chinese): mp4 rendered (771,117 bytes),
+    ffprobe duration `15.958 s` vs timeline `15.900 s` (within tolerance); `check` passed
+    `黑帧/未渲染` and `每句歌词在框内(2 帧)`; sampled frame luma stddev > 10 and pixel-diff ratios vs
+    the pure-background frame were `0.1161` and `0.1910` (> 0.001). Input `demo.wav`/`demo.png`
+    SHA-256 unchanged before and after.
+  - Full 1920x1080 `jobs/example.json` via `run` (timeline -> render -> check): completed end-to-end
+    with ffprobe duration `15.900 s` and verified `1920x1080` resolution; measured wall cost was
+    `20.53 s` and `89.94 s` across two independent full runs on this machine.
+- **Scope limits**: verified on Windows with Microsoft YaHei fonts; text point sizes in `mv.py`
+  (84 pt lyrics / 150 pt title) are tuned for 1080p, so the 640x360 run is a functional smoke render,
+  not a final typography layout. External RVC/UVR voice backends (`audio.py`) and After Effects
+  hybrid rendering (`hybrid.py`) were not executed. CI workflow template is in `ci/test.yml` (copy to
+  `.github/workflows/` to enable on GitHub Actions); it has not been run on GitHub Actions yet.
 
 ## License
 

@@ -1,0 +1,28 @@
+name: offline-tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Offline unit tests
+        run: python -B -m unittest discover -s tests -v
+      # integration_tests/ needs ffmpeg/ffprobe with drawtext and TTF fonts:
+      # run manually with MV_FFMPEG / MV_FFPROBE / MV_FONT_TITLE_SRC / MV_FONT_BODY_SRC set:
+      #   python -B -m unittest discover -s integration_tests -v
