@@ -6,10 +6,10 @@
   * **ffmpeg 负责"数据驱动"**：标题/歌词/进度/频谱全部由音频和 job.json 决定
 
 用法：
-  python hybrid.py --job jobs/example.json --vinyl C:/mvwork/ae/elems/vinyl.mp4 --out out/example-hybrid.mp4
+  python hybrid.py --job jobs/example.json --vinyl <工作目录>/ae/elems/vinyl.mp4 --out out/example-hybrid.mp4
 
 准备工作（一次性）：
-  aerender -project C:/mvwork/ae/tpl.aep -comp "唱片封面" -s 0 -e 119 -output C:/mvwork/ae/elems/vinyl.mp4
+  aerender -project <工作目录>/ae/tpl.aep -comp "唱片封面" -s 0 -e 119 -output <工作目录>/ae/elems/vinyl.mp4
   （注意 -comp 名字带尾空格的那个是 Final Comp；`唱片封面` 本身没有尾空格）
 """
 import argparse
@@ -20,10 +20,7 @@ import sys
 
 FFMPEG = os.environ.get("MV_FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("MV_FFPROBE", "ffprobe")
-WORK = os.environ.get(
-    "MV_WORK",
-    r"C:\mvwork" if os.name == "nt" else os.path.join(os.path.expanduser("~"), "mvwork"),
-)
+WORK = os.environ.get("MV_WORK", os.path.join(os.path.expanduser("~"), "mvwork"))
 FONT_TITLE, FONT_BODY = "fonts/msyhbd.ttc", "fonts/msyh.ttc"
 
 # AE 渲出来的唱片在 1920x1080 里的位置（PIL 量的非黑包围盒；换模板要重新量）

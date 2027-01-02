@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""音乐视频全自动管线 · 单文件 CLI（无需 AE、无需 GUI）
+r"""音乐视频全自动管线 · 单文件 CLI（无需 AE、无需 GUI）
 
 子命令：
   timeline  探测音频时长与人声入场点，排出歌词时间轴 -> work/<name>/timeline.json
@@ -15,7 +15,7 @@
 关键实现约束（都是踩过坑之后定下来的）：
   * ffmpeg 没有 fontconfig 配置时，drawtext 必须显式 fontfile=
   * 中文文本一律走 textfile=，不要把中文塞进 text= 里（转义地狱）
-  * 滤镜参数里的路径要写成 C\\:/Windows/Fonts/msyh.ttc（冒号转义）
+  * 滤镜参数里若用绝对路径，冒号要转义（如 <盘符>\:/fonts/msyh.ttc）；默认字体拷到工作目录用相对路径
   * 表达式里的逗号靠 ffmpeg 自己的单引号解析保护：alpha='if(lt(t,1),t,1)'
 """
 import argparse
@@ -28,14 +28,9 @@ import time
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-# 工作目录刻意放在**无空格**的路径：ffmpeg 滤镜参数里带空格的路径会解析失败，
-# AE 的 -r 脚本通道同样会被空格搞死（这台机器实测过的两条坑）。
 # 工作目录刻意放在**无空格**的路径：ffmpeg 滤镜参数里带空格的路径会解析失败。
-# 默认 Windows 用 C:\\mvwork，其它平台用 ~/mvwork；可用 MV_WORK 覆盖。
-WORK = os.environ.get(
-    "MV_WORK",
-    r"C:\mvwork" if os.name == "nt" else os.path.join(os.path.expanduser("~"), "mvwork"),
-)
+# 默认 ~/mvwork，可用 MV_WORK 覆盖。
+WORK = os.environ.get("MV_WORK", os.path.join(os.path.expanduser("~"), "mvwork"))
 FFMPEG = os.environ.get("MV_FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("MV_FFPROBE", "ffprobe")
 
@@ -44,8 +39,10 @@ FONT_TITLE = "fonts/msyhbd.ttc"
 FONT_BODY = "fonts/msyh.ttc"
 # 默认用 Windows 自带的微软雅黑；其它系统用 MV_FONT_TITLE_SRC / MV_FONT_BODY_SRC
 # 指到任意 TTF/TTC 即可。
-FONT_SRC = {"fonts/msyhbd.ttc": os.environ.get("MV_FONT_TITLE_SRC", r"C:\Windows\Fonts\msyhbd.ttc"),
-            "fonts/msyh.ttc": os.environ.get("MV_FONT_BODY_SRC", r"C:\Windows\Fonts\msyh.ttc")}
+_SYSROOT = os.environ.get("SystemRoot", "")
+_FONT_DIR = os.path.join(_SYSROOT, "Fonts") if _SYSROOT else os.path.join(os.path.expanduser("~"), "fonts")
+FONT_SRC = {"fonts/msyhbd.ttc": os.environ.get("MV_FONT_TITLE_SRC", os.path.join(_FONT_DIR, "msyhbd.ttc")),
+            "fonts/msyh.ttc": os.environ.get("MV_FONT_BODY_SRC", os.path.join(_FONT_DIR, "msyh.ttc"))}
 
 
 # ----------------------------------------------------------------------------- 工具
@@ -59,7 +56,13 @@ def probe(path):
              "-show_format", "-show_streams", path])
     if r.returncode != 0:
         raise RuntimeError(f"ffprobe 失败: {path}\n{r.stderr[:400]}")
-    return json.loads(r.stdout)
+    try:
+        info = json.loads(r.stdout)
+    except ValueError as e:
+        raise RuntimeError(f"ffprobe 返回非法 JSON: {path}: {e}") from None
+    if not isinstance(info, dict):
+        raise RuntimeError(f"ffprobe 返回结构异常: {path}")
+    return info
 
 
 def jobdir(job):
@@ -99,12 +102,43 @@ def load_job(path):
     job.setdefault("line_gap", 3.0)
     job.setdefault("line_dur", 6.0)
     job.setdefault("audio_filter", "loudnorm=I=-14:TP=-1.5:LRA=11")
+    job.setdefault("out", os.path.join("out", f"{job.get('name', 'video')}.mp4"))
+    validate_job(job)
     return job
+
+
+def validate_job(job):
+    for k in ("audio", "bg"):
+        if not job.get(k):
+            raise ValueError(f"job 缺少必填字段 {k}")
+        if not os.path.isfile(job[k]):
+            raise ValueError(f"job 的 {k} 文件不存在: {job[k]}")
+    if not job.get("out"):
+        raise ValueError("job 缺少 out 输出路径")
+    lyrics = job.get("lyrics")
+    if not isinstance(lyrics, list) or not lyrics:
+        raise ValueError("job 的 lyrics 必须是非空列表")
+    for k in ("width", "height", "fps"):
+        v = job.get(k)
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0:
+            raise ValueError(f"{k} 必须是正数")
+    if job["lead_in"] < 0:
+        raise ValueError("lead_in 不能为负")
+    if job["line_dur"] <= 0:
+        raise ValueError("line_dur 必须大于 0")
+    if job["line_gap"] < 0:
+        raise ValueError("line_gap 不能为负")
+    for item in lyrics:
+        if isinstance(item, dict):
+            if item.get("dur") is not None and item["dur"] <= 0:
+                raise ValueError("单句歌词 dur 必须大于 0")
+            if item.get("start") is not None and item["start"] < 0:
+                raise ValueError("单句歌词 start 不能为负")
 
 
 def esc_path(p):
     """滤镜里的相对路径：正斜杠，不加引号、不转义冒号（cwd 已切到工作目录）。"""
-    return p.replace("\\", "/")
+    return p.replace("\\", "/").replace(":", "\\:")
 
 
 # ----------------------------------------------------------------------------- timeline
@@ -113,10 +147,14 @@ def find_onset(audio, noise="-38dB", dur=0.3):
     r = run([FFMPEG, "-hide_banner", "-nostats", "-i", audio,
              "-af", f"silencedetect=noise={noise}:d={dur}", "-f", "null", "-"])
     log = (r.stderr or "") + (r.stdout or "")
+    return parse_silence(log)
+
+
+def parse_silence(log):
     starts = [float(m) for m in re.findall(r"silence_start:\s*(-?[\d.]+)", log)]
-    ends = [float(m) for m in re.findall(r"silence_end:\s*([\d.]+)", log)]
+    ends = [float(m) for m in re.findall(r"silence_end:\s*(-?[\d.]+)", log)]
     # 开头就静音 -> 第一段 silence 的 end 就是入场点；开头不静音 -> 0
-    if starts and abs(starts[0]) < 0.05 and ends:
+    if starts and abs(starts[0]) < 0.05 and ends and ends[0] >= 0:
         return ends[0], {"silence_starts": starts, "silence_ends": ends}
     return 0.0, {"silence_starts": starts, "silence_ends": ends}
 
@@ -125,19 +163,30 @@ def cmd_timeline(job, force=False):
     d = jobdir(job)
     out = os.path.join(d, "timeline.json")
     info = probe(job["audio"])
-    duration = float(info["format"]["duration"])
+    try:
+        duration = float(info["format"]["duration"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"ffprobe 未返回有效音频时长: {e}") from None
+    if duration <= 0:
+        raise ValueError(f"音频时长必须为正: {duration}")
     onset, sil = find_onset(job["audio"])
 
     lines = job["lyrics"]
     start = onset + job["lead_in"]
+    cursor = start
     tl = []
     for i, item in enumerate(lines):
         text = item["text"] if isinstance(item, dict) else str(item)
         dur = (item.get("dur") if isinstance(item, dict) else None) or job["line_dur"]
         st = (item.get("start") if isinstance(item, dict) else None)
-        st = st if st is not None else start + i * (dur + job["line_gap"])
+        if st is None:
+            st = cursor
+        cursor = max(cursor, st) + dur + job["line_gap"]
+        end = min(st + dur, duration - 0.2)
+        if end <= st:
+            raise ValueError(f"第 {i+1} 句歌词时间区间无效（start={st:.3f}, end={end:.3f}，音频长 {duration:.3f}s）")
         tl.append({"i": i + 1, "text": text, "start": round(st, 3),
-                   "end": round(min(st + dur, duration - 0.2), 3)})
+                   "end": round(end, 3)})
 
     data = {
         "audio": os.path.abspath(job["audio"]),
@@ -169,8 +218,10 @@ def cmd_timeline(job, force=False):
 def dt(relpath, font, size, color, y, start, end, fade=0.4, border=5, x="(w-text_w)/2"):
     """拼一个 drawtext。relpath 是相对工作目录的路径（如 texts/lyric_1.txt）。"""
     txt = esc_path(relpath)
-    alpha = (f"alpha='if(lt(t,{start + fade:.2f}),(t-{start:.2f})/{fade},"
-             f"if(gt(t,{end - fade:.2f}),({end:.2f}-t)/{fade},1))'")
+    dur_span = max(end - start, 0.01)
+    eff_fade = max(round(min(fade, dur_span * 0.4), 2), 0.01)
+    alpha = (f"alpha='if(lt(t,{start + eff_fade:.2f}),(t-{start:.2f})/{eff_fade:.2f},"
+             f"if(gt(t,{end - eff_fade:.2f}),({end:.2f}-t)/{eff_fade:.2f},1))'")
     en = f"enable='between(t,{start:.2f},{end:.2f})'"
     return (f"drawtext=fontfile={font}:textfile={txt}:fontsize={size}:fontcolor={color}"
             f":x={x}:y={y}:borderw={border}:bordercolor=black@0.65"
@@ -268,6 +319,8 @@ def cmd_render(job, tl=None):
 def cmd_check(job, tl=None):
     d = jobdir(job)
     out = job["out"] if os.path.isabs(job["out"]) else os.path.join(ROOT, job["out"])
+    if not os.path.isfile(out):
+        raise RuntimeError(f"待检查的成片不存在: {out}")
     info = probe(out)
     v = next(s for s in info["streams"] if s["codec_type"] == "video")
     a = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
@@ -287,8 +340,11 @@ def cmd_check(job, tl=None):
     frames = {}
     for name, t in marks:
         p = os.path.join(d, f"frame_{name}.png")
-        run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}",
-             "-i", out, "-frames:v", "1", p])
+        t = min(max(t, 0.0), max(dur - 0.05, 0.0))
+        r = run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}",
+                 "-i", out, "-frames:v", "1", p])
+        if r.returncode != 0 or not os.path.isfile(p):
+            raise RuntimeError(f"抽帧失败 t={t:.2f}s: {(r.stderr or '')[:200]}")
         frames[name] = (t, p)
 
     result = {"duration": round(dur, 2), "w": v["width"], "h": v["height"],
@@ -314,8 +370,8 @@ def cmd_check(job, tl=None):
                                              for f in lyric_frames)
         result["checks"].append(("黑帧/未渲染", ok_black))
         result["checks"].append((f"每句歌词在框内({len(lyric_frames)} 帧)", ok_subs))
-        result["checks"].append(("分辨率 1080p",
-                                 v["width"] == 1920 and v["height"] == 1080))
+        result["checks"].append((f"分辨率匹配 job({job['width']}x{job['height']})",
+                                 v["width"] == job["width"] and v["height"] == job["height"]))
         # 静态封面走 ABR 会自然把码率压到 1~2 Mbps —— 这并不代表糊。
         # 判"糊不糊"要看锐度：对抽帧做拉普拉斯（FIND_EDGES）后的像素方差。
         from PIL import ImageFilter, ImageStat
@@ -385,11 +441,15 @@ def main():
     ap.add_argument("cmd", choices=["timeline", "render", "check", "run"])
     ap.add_argument("--job", required=True)
     a = ap.parse_args()
-    job = load_job(a.job)
-    {"timeline": lambda: cmd_timeline(job),
-     "render": lambda: cmd_render(job),
-     "check": lambda: cmd_check(job),
-     "run": lambda: cmd_run(job)}[a.cmd]()
+    try:
+        job = load_job(a.job)
+        rc = {"timeline": lambda: 0 if cmd_timeline(job) else 1,
+              "render": lambda: 0 if cmd_render(job) else 1,
+              "check": lambda: 0 if cmd_check(job) else 1,
+              "run": lambda: cmd_run(job)}[a.cmd]()
+    except (ValueError, RuntimeError, KeyError) as e:
+        raise SystemExit(f"错误: {e}")
+    sys.exit(rc or 0)
 
 
 if __name__ == "__main__":
